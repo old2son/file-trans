@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 
 export default function NavBar({
@@ -18,22 +19,22 @@ export default function NavBar({
 			<div className="mx-auto flex items-center justify-between">
 				{logo || (
 					<div className="text-xl font-bold">
-						<a href="/">LOGO</a>
+						<Link href="/">LOGO</Link>
 					</div>
 				)}
 
 				<div className="hidden md:flex space-x-6">
 					{menu || (
 						<>
-							<a href="/" className="text-gray-700 hover:text-black">
+							{/* <Link href="/" className="text-gray-700 hover:text-black">
 								首页
-							</a>
-							<a href="/tools" className="text-gray-700 hover:text-black">
-								工具
-							</a>
-							<a href="/about" className="text-gray-700 hover:text-black">
+							</Link>
+							<Link href="/tools" className="text-gray-700 hover:text-black">
+								工具5555r
+							</Link>
+							<Link href="/about" className="text-gray-700 hover:text-black">
 								关于
-							</a>
+							</Link> */}
 						</>
 					)}
 				</div>
@@ -58,15 +59,27 @@ export default function NavBar({
 				<div className="md:hidden mt-2 space-y-2">
 					{mobileMenu || (
 						<>
-							<a href="/" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
+							{/* <Link
+								href="/"
+								onClick={() => setOpen(false)}
+								className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded"
+							>
 								首页
-							</a>
-							<a href="/tools" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
-								工具
-							</a>
-							<a href="/about" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
+							</Link>
+							<Link
+								href="/tools"
+								onClick={() => setOpen(false)}
+								className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded"
+							>
+								工具111
+							</Link>
+							<Link
+								href="/about"
+								onClick={() => setOpen(false)}
+								className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded"
+							>
 								关于
-							</a>
+							</Link> */}
 						</>
 					)}
 				</div>

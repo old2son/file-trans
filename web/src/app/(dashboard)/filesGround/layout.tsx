@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { Geist, Geist_Mono } from 'next/font/google';
 import '@/styles/home.css';
 import RouteWatcher from '@/components/RouteWatcher';
@@ -37,22 +38,22 @@ export default function FileGroundRootLayout({
 						<NavBar
 							menu={
 								<>
-									<a href="/filesGround" className="text-gray-700 hover:text-black">
+									{/* <Link href="/filesGround" prefetch={false} className="text-gray-700 hover:text-black">
 										首页
-									</a>
-									<a href="/experiment" className="text-gray-700 hover:text-black">
-										测试
-									</a>
+									</Link>
+									<Link href="/experiment" className="text-gray-700 hover:text-black">
+										测试888
+									</Link> */}
 								</>
 							}
 							mobileMenu={
 								<>
-									<a href="/filesGround" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
+									{/* <Link href="/filesGround" prefetch={false} className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
 										首页
-									</a>
-									<a href="/experiment" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
-										测试
-									</a>
+									</Link>
+									<Link href="/experiment" className="block px-2 py-1 text-gray-700 hover:bg-gray-100 rounded">
+										测试999
+									</Link> */}
 								</>
 							}
 						/>

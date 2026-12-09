@@ -26,6 +26,11 @@ const items = [
 		url: '/filesGround/slimVideo'
 	},
 	{
+		src: '/images/catBeat.jpg',
+		text: '视频剪辑',
+		url: '/filesGround/videoEdit'
+	},
+	{
 		src: '/images/catBat.png',
 		text: '待定'
 	}
