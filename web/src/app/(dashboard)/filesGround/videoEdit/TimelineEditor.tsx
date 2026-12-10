@@ -23,6 +23,16 @@ type Asset = {
 	hasVideo?: boolean;
 };
 
+const PX_PER_SECOND = 80;
+const TRACK_PAD = 12;
+
+/** 片段越窄，手柄越细，避免两个手柄互相遮挡 */
+function trimHandleWidth(clipWidth: number) {
+	if (clipWidth < 28) return 4;
+	if (clipWidth < 70) return 7;
+	return 10;
+}
+
 function formatTime(seconds: number) {
 	const total = Math.max(0, Math.floor(seconds || 0));
 	const h = Math.floor(total / 3600);
@@ -86,10 +96,11 @@ export default function TimelineEditor() {
 	const [muteIn, setMuteIn] = useState('');
 	const [muteOut, setMuteOut] = useState('');
 	const [dragTotal, setDragTotal] = useState<number | null>(null);
-	const [projectEnd, setProjectEnd] = useState(0);
+	const [posters, setPosters] = useState<Record<string, string>>({});
 
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const trackRef = useRef<HTMLDivElement>(null);
+	const scrollRef = useRef<HTMLDivElement>(null);
 	const videoEls = useRef<Record<string, HTMLVideoElement | null>>({});
 	const activeIdRef = useRef<string | null>(null);
 	const wallRef = useRef(0);
@@ -323,36 +334,25 @@ export default function TimelineEditor() {
 		const move = (moveEvent: PointerEvent) => {
 			const drag = dragRef.current;
 			if (!drag) return;
-			const delta = ((moveEvent.clientX - drag.startX) / drag.width) * drag.total;
+			const delta = (moveEvent.clientX - drag.startX) / PX_PER_SECOND;
 
 			setClips((previous) =>
 				previous.map((item) => {
 					if (item.id !== drag.clipId) return item;
 
-					if (drag.mode === 'move') {
-						return {
-							...item,
-							start: clamp(drag.origStart + delta, 0, Math.max(0, drag.total - drag.origDuration))
-						};
-					}
 					if (drag.mode === 'left') {
-						const minIn = Math.max(0, drag.origIn - drag.origStart);
-						const nextIn = clamp(drag.origIn + delta, minIn, drag.origIn + drag.origDuration - 0.2);
+						const nextIn = clamp(drag.origIn + delta, 0, drag.origIn + drag.origDuration - 0.2);
 						const shift = nextIn - drag.origIn;
+						// 起点保持不动：左侧修剪后片段仍然贴着轨道左边/前一个片段
 						return {
 							...item,
 							inPoint: nextIn,
-							start: Math.max(0, drag.origStart + shift),
 							duration: drag.origDuration - shift
 						};
 					}
 					return {
 						...item,
-						duration: clamp(
-							drag.origDuration + delta,
-							0.2,
-							Math.min(item.sourceDuration - item.inPoint, drag.total - drag.origStart)
-						)
+						duration: clamp(drag.origDuration + delta, 0.2, item.sourceDuration - item.inPoint)
 					};
 				})
 			);
@@ -378,8 +378,7 @@ export default function TimelineEditor() {
 		if (!track) return;
 		const rect = track.getBoundingClientRect();
 		const move = (moveEvent: PointerEvent) => {
-			const ratio = clamp((moveEvent.clientX - rect.left) / rect.width, 0, 1);
-			seek(ratio * total);
+			seek(clamp((moveEvent.clientX - rect.left - TRACK_PAD) / PX_PER_SECOND, 0, total));
 		};
 		const up = () => {
 			window.removeEventListener('pointermove', move);
@@ -387,6 +386,50 @@ export default function TimelineEditor() {
 		};
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
+	}
+
+	function beginPan(event: React.PointerEvent<HTMLElement>) {
+		event.preventDefault();
+		event.stopPropagation();
+		const scroller = scrollRef.current;
+		const track = trackRef.current;
+		if (!scroller || !track) return;
+
+		const startX = event.clientX;
+		const startScroll = scroller.scrollLeft;
+		let moved = false;
+
+		const move = (moveEvent: PointerEvent) => {
+			const dx = moveEvent.clientX - startX;
+			if (Math.abs(dx) > 3) moved = true;
+			scroller.scrollLeft = startScroll - dx;
+		};
+		const up = (upEvent: PointerEvent) => {
+			if (!moved) {
+				const rect = track.getBoundingClientRect();
+				seek(clamp((upEvent.clientX - rect.left - TRACK_PAD) / PX_PER_SECOND, 0, total));
+			}
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	}
+
+	function capturePoster(clipId: string, video: HTMLVideoElement) {
+		if (!video.videoWidth || posters[clipId]) return;
+		const canvas = document.createElement('canvas');
+		canvas.width = 160;
+		canvas.height = 90;
+		const context = canvas.getContext('2d');
+		if (!context) return;
+		try {
+			context.drawImage(video, 0, 0, canvas.width, canvas.height);
+			const url = canvas.toDataURL('image/jpeg', 0.6);
+			setPosters((previous) => (previous[clipId] ? previous : { ...previous, [clipId]: url }));
+		} catch {
+			// 跨域或画面未就绪时忽略
+		}
 	}
 
 	function splitAtPlayhead() {
@@ -419,7 +462,6 @@ export default function TimelineEditor() {
 		if (playing) pause();
 		const remaining = clips.filter((clip) => clip.id !== id);
 		setClips(remaining);
-		if (remaining.length === 0) setProjectEnd(0);
 		if (selectedId === id) setSelectedId(null);
 		setTime(0);
 		timeRef.current = 0;
@@ -455,7 +497,6 @@ export default function TimelineEditor() {
 				setSelectedId(clip.id);
 			}
 			setStatus('片段已加入时间轴');
-			setProjectEnd((previous) => Math.max(previous, cursor));
 		} catch (err) {
 			setError(err instanceof Error ? err.message : '上传失败');
 			setStatus('');
@@ -531,10 +572,7 @@ export default function TimelineEditor() {
 		}
 	}
 
-	const totalRef = useRef(total);
-	totalRef.current = total;
-	const scaleTotal = dragTotal ?? Math.max(projectEnd, total);
-	const progress = scaleTotal > 0 ? (time / scaleTotal) * 100 : 0;
+	const contentWidth = Math.max(total * PX_PER_SECOND, 1);
 
 	return (
 		<div className="mx-auto mt-20 mb-20 w-full max-w-3xl px-5">
@@ -542,7 +580,7 @@ export default function TimelineEditor() {
 				<div>
 					<h1 className="text-xl font-bold text-black">视频剪辑</h1>
 					<p className="mt-1 text-xs text-stone-500">
-						拖动片段移动、拖上方黄色角标裁剪、播放头分割；空隙为黑场 · 编辑器 v5
+						固定比例轨道，超出可横向滑动；拖动轨道平移片段，点击定位播放头 · 编辑器 v8
 					</p>
 				</div>
 				<a href="/filesGround" className="text-xs text-blue-600 hover:underline">
@@ -568,76 +606,89 @@ export default function TimelineEditor() {
 					<span className="ml-auto text-xs text-stone-400">{status}</span>
 				</div>
 
-				<div
-					ref={trackRef}
-					data-track
-					className="relative mt-2 h-20 w-full touch-none overflow-hidden rounded-lg bg-[#2b2b33]"
-					onPointerDown={(event) => {
-						if (total <= 0) return;
-						const rect = event.currentTarget.getBoundingClientRect();
-						seek(((event.clientX - rect.left) / rect.width) * total);
-					}}
-				>
+				<div ref={scrollRef} className="timeline-scroll mt-2 w-full overflow-x-auto">
 					<div
-						className="absolute top-0 z-20 -translate-x-1/2 cursor-ew-resize p-1"
-						style={{ left: `${progress}%` }}
-						onPointerDown={beginPlayheadDrag}
-						aria-label="拖动播放头"
+						ref={trackRef}
+						data-track
+						style={{ width: contentWidth + TRACK_PAD * 2 }}
+						className="relative h-20 touch-none rounded-lg"
+						onPointerDown={beginPan}
 					>
 						<div
-							style={{
-								width: 0,
-								height: 0,
-								borderLeft: '7px solid transparent',
-								borderRight: '7px solid transparent',
-								borderTop: '9px solid #ef4444'
-							}}
+							className="group/playhead absolute inset-y-0 z-40 w-4 -translate-x-1/2 cursor-ew-resize select-none"
+							style={{ left: TRACK_PAD + time * PX_PER_SECOND }}
+							onPointerDown={beginPlayheadDrag}
+							aria-label="拖动播放头"
+						>
+							<div className="flex h-full w-full flex-col items-center">
+								<div className="h-0 w-0 border-l-[7px] border-r-[7px] border-t-[9px] border-l-transparent border-r-transparent border-t-red-500 transition-transform group-hover/playhead:scale-110" />
+								<div className="w-[2px] flex-1 bg-red-500 shadow-[0_0_4px_rgba(239,68,68,0.75)] transition-all group-hover/playhead:w-[3px] group-hover/playhead:bg-red-400" />
+							</div>
+						</div>
+						{clips.map((clip) => (
+							<div
+								key={clip.id}
+								data-clip
+								className={`absolute inset-y-1 overflow-hidden rounded border ${
+									selectedId === clip.id ? 'border-blue-400 bg-blue-500/60' : 'border-white/20 bg-blue-500/35'
+								}`}
+								style={{
+									left: TRACK_PAD + clip.start * PX_PER_SECOND,
+									width: clip.duration * PX_PER_SECOND,
+									backgroundImage: posters[clip.id] ? `url(${posters[clip.id]})` : undefined,
+									backgroundRepeat: 'repeat-x',
+									backgroundSize: 'auto 100%'
+								}}
+								onPointerDown={beginPan}
+								title={`${clip.name} · 起点 ${formatTime(clip.start)} · 时长 ${formatTime(clip.duration)}`}
+							>
+								<div className="pointer-events-none absolute inset-0 bg-black/30" />
+								<span className="pointer-events-none absolute left-1 top-1 truncate pr-3 text-[10px] text-white drop-shadow">
+									{clip.name}
+								</span>
+								<span className="pointer-events-none absolute bottom-1 left-1 text-[10px] text-white/80 drop-shadow">
+									{formatTime(clip.duration)}
+								</span>
+							</div>
+						))}
+						{clips.map((clip) => {
+							const handleWidth = trimHandleWidth(clip.duration * PX_PER_SECOND);
+							const leftEdge = TRACK_PAD + clip.start * PX_PER_SECOND;
+							const rightEdge = TRACK_PAD + (clip.start + clip.duration) * PX_PER_SECOND;
+							return (
+								<div key={`${clip.id}-handles`}>
+									<div
+										className={`absolute inset-y-1 z-30 flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 transition-colors active:ring-2 active:ring-white/80 ${
+											selectedId === clip.id
+												? 'bg-blue-400/95 hover:bg-blue-300'
+												: 'bg-white/75 hover:bg-white'
+										}`}
+										style={{ left: leftEdge - handleWidth, width: handleWidth }}
+										onPointerDown={(event) => startClipDrag(event, clip, 'left')}
+										title="拖动裁剪片段头部"
+									>
+										<span className="h-1/2 w-0.5 rounded-full bg-stone-600/70" />
+									</div>
+									<div
+										className={`absolute inset-y-1 z-30 flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 transition-colors active:ring-2 active:ring-white/80 ${
+											selectedId === clip.id
+												? 'bg-blue-400/95 hover:bg-blue-300'
+												: 'bg-white/75 hover:bg-white'
+										}`}
+										style={{ left: rightEdge, width: handleWidth }}
+										onPointerDown={(event) => startClipDrag(event, clip, 'right')}
+										title="拖动裁剪片段尾部"
+									>
+										<span className="h-1/2 w-0.5 rounded-full bg-stone-600/70" />
+									</div>
+								</div>
+							);
+						})}
+						<div
+							className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-red-500"
+							style={{ left: TRACK_PAD + time * PX_PER_SECOND, display: 'none' }}
 						/>
 					</div>
-					{clips.map((clip) => (
-						<div
-							key={clip.id}
-							data-clip
-							className={`absolute inset-y-1 overflow-hidden rounded border ${
-								selectedId === clip.id ? 'border-blue-400 bg-blue-500/60' : 'border-white/20 bg-blue-500/35'
-							}`}
-							style={{
-								left: `${(clip.start / Math.max(scaleTotal, 0.001)) * 100}%`,
-								width: `${(clip.duration / Math.max(scaleTotal, 0.001)) * 100}%`
-							}}
-							onPointerDown={(event) => startClipDrag(event, clip, 'move')}
-							title={`${clip.name} · 起点 ${formatTime(clip.start)} · 时长 ${formatTime(clip.duration)}`}
-						>
-							<span className="pointer-events-none absolute left-1 top-1 truncate pr-3 text-[10px] text-white">
-								{clip.name}
-							</span>
-							<span className="pointer-events-none absolute bottom-1 left-1 text-[10px] text-white/70">
-								{formatTime(clip.duration)}
-							</span>
-						</div>
-					))}
-					{clips.map((clip) => (
-						<div key={`${clip.id}-handles`}>
-							<div
-								className="absolute top-0 z-30 h-3 w-3 -translate-x-1/2 cursor-ew-resize rounded-sm bg-yellow-400 shadow"
-								style={{ left: `${(clip.start / Math.max(scaleTotal, 0.001)) * 100}%` }}
-								onPointerDown={(event) => startClipDrag(event, clip, 'left')}
-								title="拖动裁剪片段头部"
-							/>
-							<div
-								className="absolute top-0 z-30 h-3 w-3 -translate-x-1/2 cursor-ew-resize rounded-sm bg-yellow-400 shadow"
-								style={{
-									left: `${((clip.start + clip.duration) / Math.max(scaleTotal, 0.001)) * 100}%`
-								}}
-								onPointerDown={(event) => startClipDrag(event, clip, 'right')}
-								title="拖动裁剪片段尾部"
-							/>
-						</div>
-					))}
-					<div
-						className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-red-500"
-						style={{ left: `${progress}%` }}
-					/>
 				</div>
 
 				<div className="mt-3 flex flex-wrap items-center gap-2">
@@ -853,9 +904,15 @@ export default function TimelineEditor() {
 						src={clip.url}
 						preload="auto"
 						playsInline
+						onSeeked={(event) => capturePoster(clip.id, event.currentTarget)}
 						onLoadedData={(event) => {
 							const video = event.currentTarget;
-							if (clip.inPoint > 0) video.currentTime = clip.inPoint;
+							if (clip.inPoint > 0) {
+								video.currentTime = clip.inPoint;
+							} else {
+								// 入点为 0 时不会触发 seeked，加载完直接抓一帧
+								capturePoster(clip.id, video);
+							}
 							if (activeIdRef.current === null) {
 								activeIdRef.current = clip.id;
 								drawFrame(video);

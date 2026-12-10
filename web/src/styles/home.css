@@ -30,3 +30,14 @@ body {
 	color: var(--foreground);
 	font-family: Arial, Helvetica, sans-serif;
 }
+
+/* 时间轴横向滚动条隐藏（仍可滚动/拖动） */
+.timeline-scroll {
+	scrollbar-width: none;
+	-ms-overflow-style: none;
+}
+
+.timeline-scroll::-webkit-scrollbar {
+	display: none;
+}
+
