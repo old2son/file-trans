@@ -56,31 +56,6 @@ async function uploadAsset(file: File): Promise<Asset> {
 	return data.asset;
 }
 
-async function readNdjson(body: ReadableStream<Uint8Array>, onMessage: (message: Record<string, unknown>) => void) {
-	const reader = body.getReader();
-	const decoder = new TextDecoder();
-	let buffer = '';
-	const flush = () => {
-		let index = buffer.indexOf('\n');
-		while (index >= 0) {
-			const line = buffer.slice(0, index).trim();
-			buffer = buffer.slice(index + 1);
-			if (line) onMessage(JSON.parse(line) as Record<string, unknown>);
-			index = buffer.indexOf('\n');
-		}
-	};
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buffer += decoder.decode(value, { stream: true });
-		flush();
-	}
-	buffer += decoder.decode();
-	flush();
-	const tail = buffer.trim();
-	if (tail) onMessage(JSON.parse(tail) as Record<string, unknown>);
-}
-
 export default function TimelineEditor() {
 	const [clips, setClips] = useState<Clip[]>([]);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -91,9 +66,6 @@ export default function TimelineEditor() {
 	const [time, setTime] = useState(0);
 	const [status, setStatus] = useState('');
 	const [error, setError] = useState('');
-	const [exporting, setExporting] = useState(false);
-	const [exportPercent, setExportPercent] = useState(0);
-	const [exportResult, setExportResult] = useState<{ id: string; name: string; size: number } | null>(null);
 	const [muteIn, setMuteIn] = useState('');
 	const [muteOut, setMuteOut] = useState('');
 	const [dragTotal, setDragTotal] = useState<number | null>(null);
@@ -430,26 +402,39 @@ export default function TimelineEditor() {
 					);
 				}
 			}
-			// ripple：左侧修剪后把当前片段及后续片段整体左移，闭合前面的空隙（带过渡动画）
-			if (current && drag && drag.mode === 'left') {
+			// ripple：左侧修剪补前面的空隙，右侧修剪补后面的空隙（带过渡动画）
+			if (current && drag && (drag.mode === 'left' || drag.mode === 'right')) {
 				setRippling(true);
 				window.setTimeout(() => {
 					setClips((previous) => {
 						const active = previous.find((clip) => clip.id === current.id);
 						if (!active) return previous;
-						const prevEnd = previous.reduce(
-							(max, clip) =>
-								clip.id !== active.id && clip.start + clip.duration <= active.start + 0.01
-									? Math.max(max, clip.start + clip.duration)
-									: max,
-							0
-						);
-						const gap = active.start - prevEnd;
+
+						if (drag.mode === 'left') {
+							const prevEnd = previous.reduce(
+								(max, clip) =>
+									clip.id !== active.id && clip.start + clip.duration <= active.start + 0.01
+										? Math.max(max, clip.start + clip.duration)
+										: max,
+								0
+							);
+							const gap = active.start - prevEnd;
+							if (gap <= 0.01) return previous;
+							return previous.map((clip) =>
+								clip.id === active.id || clip.start >= active.start - 0.01
+									? { ...clip, start: Math.max(0, clip.start - gap) }
+									: clip
+							);
+						}
+
+						const next = previous
+							.filter((clip) => clip.id !== active.id && clip.start > active.start + 0.01)
+							.sort((a, b) => a.start - b.start)[0];
+						if (!next) return previous;
+						const gap = next.start - (active.start + active.duration);
 						if (gap <= 0.01) return previous;
 						return previous.map((clip) =>
-							clip.id === active.id || clip.start >= active.start - 0.01
-								? { ...clip, start: Math.max(0, clip.start - gap) }
-								: clip
+							clip.start >= next.start - 0.01 ? { ...clip, start: Math.max(0, clip.start - gap) } : clip
 						);
 					});
 					window.setTimeout(() => setRippling(false), 260);
@@ -721,49 +706,6 @@ export default function TimelineEditor() {
 		setMuteOut('');
 	}
 
-	async function exportTimeline() {
-		if (clips.length === 0) return;
-		pause();
-		setExporting(true);
-		setExportPercent(0);
-		setExportResult(null);
-		setError('');
-		setStatus('正在导出时间轴…');
-		try {
-			const response = await fetch('/file-api/video-edit/compose', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					clips: clips.map((clip) => ({
-						assetId: clip.assetId,
-						inPoint: clip.inPoint,
-						duration: clip.duration,
-						start: clip.start,
-						mutes: clip.mutes
-					})),
-					bgm: bgm ? { assetId: bgm.id, volume: bgmVolume, loop: bgmLoop } : null
-				})
-			});
-			if (!response.ok || !response.body) {
-				const data = (await response.json().catch(() => null)) as { error?: string } | null;
-				throw new Error(data?.error ?? `导出失败（HTTP ${response.status}）`);
-			}
-			await readNdjson(response.body, (message) => {
-				if (message.type === 'progress') setExportPercent(Number(message.percent) || 0);
-				else if (message.type === 'done') {
-					setExportPercent(100);
-					setExportResult({ id: String(message.id), name: String(message.name), size: Number(message.size) || 0 });
-					setStatus('导出完成');
-				} else if (message.type === 'error') throw new Error(String(message.message));
-			});
-		} catch (err) {
-			setError(err instanceof Error ? err.message : '导出失败');
-			setStatus('');
-		} finally {
-			setExporting(false);
-		}
-	}
-
 	const contentWidth = Math.max(total * PX_PER_SECOND, 1);
 
 	return (
@@ -811,11 +753,15 @@ export default function TimelineEditor() {
 							<div
 								key={clip.id}
 								data-clip
-								className={`absolute inset-y-1 overflow-hidden rounded border ${
-									rippling ? 'transition-[left] duration-200 ease-out' : ''
+								className={`absolute inset-y-1 cursor-grab overflow-hidden rounded border active:cursor-grabbing ${
+									rippling
+										? 'transition-[left,border-color,box-shadow,filter] duration-200 ease-out'
+										: 'transition-[border-color,box-shadow,filter]'
 								} ${
-									selectedId === clip.id ? 'border-blue-400 bg-blue-500/60' : 'border-white/20 bg-blue-500/35'
-								}`}
+									selectedId === clip.id
+										? 'z-10 border-blue-400 ring-2 ring-blue-400/80 ring-offset-1 ring-offset-stone-100'
+										: 'border-white/25 hover:border-white/70 hover:ring-1 hover:ring-white/40'
+								} hover:brightness-110`}
 								style={{
 									left: viewportWidth / 2 + clip.start * PX_PER_SECOND,
 									width: clip.duration * PX_PER_SECOND
@@ -845,14 +791,14 @@ export default function TimelineEditor() {
 								</span>
 							</div>
 						))}
-						{clips.map((clip) => {
+						{clips.filter((clip) => clip.id === selectedId).map((clip) => {
 							const handleWidth = trimHandleWidth(clip.duration * PX_PER_SECOND);
 							const leftEdge = viewportWidth / 2 + clip.start * PX_PER_SECOND;
 							const rightEdge = viewportWidth / 2 + (clip.start + clip.duration) * PX_PER_SECOND;
 							return (
 								<div key={`${clip.id}-handles`}>
 									<div
-										className={`absolute inset-y-1 z-30 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
+										className={`absolute inset-y-1 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
 											selectedId === clip.id
 												? 'bg-blue-400/95 hover:bg-blue-300'
 												: 'bg-white/75 hover:bg-white'
@@ -864,7 +810,7 @@ export default function TimelineEditor() {
 										<span className="h-1/2 w-0.5 rounded-full bg-stone-600/70" />
 									</div>
 									<div
-										className={`absolute inset-y-1 z-30 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
+										className={`absolute inset-y-1 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
 											selectedId === clip.id
 												? 'bg-blue-400/95 hover:bg-blue-300'
 												: 'bg-white/75 hover:bg-white'
@@ -960,26 +906,6 @@ export default function TimelineEditor() {
 						<input type="checkbox" checked={bgmLoop} onChange={(event) => setBgmLoop(event.target.checked)} />
 						循环
 					</label>
-				</div>
-
-				<div className="mt-3 flex flex-wrap items-center gap-3">
-					<button
-						type="button"
-						onClick={() => void exportTimeline()}
-						disabled={exporting || clips.length === 0}
-						className="rounded bg-green-600 px-4 py-2 text-xs text-white hover:bg-green-700 disabled:opacity-40"
-					>
-						{exporting ? `导出中 ${exportPercent.toFixed(1)}%` : '导出时间轴'}
-					</button>
-					{exportResult && (
-						<a
-							href={`/file-api/video-edit/${exportResult.id}`}
-							download={exportResult.name}
-							className="text-xs text-green-700 underline"
-						>
-							下载导出结果
-						</a>
-					)}
 				</div>
 
 				{selected && (
