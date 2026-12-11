@@ -753,20 +753,23 @@ export default function TimelineEditor() {
 							<div
 								key={clip.id}
 								data-clip
-								className={`absolute inset-y-1 cursor-grab overflow-hidden rounded border active:cursor-grabbing ${
+								className={`absolute inset-y-0 cursor-grab overflow-hidden rounded border-2 border-transparent active:cursor-grabbing ${
 									rippling
 										? 'transition-[left,border-color,box-shadow,filter] duration-200 ease-out'
 										: 'transition-[border-color,box-shadow,filter]'
 								} ${
 									selectedId === clip.id
-										? 'z-10 border-blue-400 ring-2 ring-blue-400/80 ring-offset-1 ring-offset-stone-100'
-										: 'border-white/25 hover:border-white/70 hover:ring-1 hover:ring-white/40'
+										? 'z-10 border-blue-500'
+										: 'border-transparent hover:border-blue-300/60 hover:brightness-110'
 								} hover:brightness-110`}
 								style={{
 									left: viewportWidth / 2 + clip.start * PX_PER_SECOND,
 									width: clip.duration * PX_PER_SECOND
 								}}
-								onPointerDown={(event) => startClipDrag(event, clip, 'move')}
+								onPointerDown={(event) => {
+									setSelectedId(clip.id);
+									beginPan(event);
+								}}
 								title={`${clip.name} · 起点 ${formatTime(clip.start)} · 时长 ${formatTime(clip.duration)}`}
 							>
 								{(thumbs[clip.assetId] ?? []).map((frame) => (
@@ -798,7 +801,7 @@ export default function TimelineEditor() {
 							return (
 								<div key={`${clip.id}-handles`}>
 									<div
-										className={`absolute inset-y-1 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
+										className={`absolute inset-y-0 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
 											selectedId === clip.id
 												? 'bg-blue-400/95 hover:bg-blue-300'
 												: 'bg-white/75 hover:bg-white'
@@ -810,7 +813,7 @@ export default function TimelineEditor() {
 										<span className="h-1/2 w-0.5 rounded-full bg-stone-600/70" />
 									</div>
 									<div
-										className={`absolute inset-y-1 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
+										className={`absolute inset-y-0 z-40 ${rippling ? 'transition-[left] duration-200 ease-out' : ''} flex cursor-ew-resize select-none items-center justify-center rounded border border-white/50 active:ring-2 active:ring-white/80 ${
 											selectedId === clip.id
 												? 'bg-blue-400/95 hover:bg-blue-300'
 												: 'bg-white/75 hover:bg-white'
@@ -842,8 +845,14 @@ export default function TimelineEditor() {
 				</div>
 
 				<div className="mt-3 flex flex-wrap items-center gap-2">
-					<label className="cursor-pointer rounded border border-[#d6d6df] px-3 py-1.5 text-xs text-stone-600 hover:bg-stone-50">
-						+ 添加视频片段
+					<label
+						title="添加视频片段"
+						aria-label="添加视频片段"
+						className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#d6d6df] text-stone-600 hover:bg-stone-50"
+					>
+						<svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+							<path d="M12 5v14M5 12h14" />
+						</svg>
 						<input
 							type="file"
 							multiple
@@ -859,20 +868,34 @@ export default function TimelineEditor() {
 
 					<button
 						type="button"
+						title="在播放头分割"
+						aria-label="在播放头分割"
 						onClick={splitAtPlayhead}
 						disabled={clips.length === 0}
-						className="rounded border border-[#d6d6df] px-3 py-1.5 text-xs text-stone-600 hover:bg-stone-50 disabled:opacity-40"
+						className="flex h-8 w-8 items-center justify-center rounded border border-[#d6d6df] text-stone-600 hover:bg-stone-50 disabled:opacity-40"
 					>
-						在播放头分割
+						<svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+							<circle cx="6" cy="6" r="3" />
+							<circle cx="6" cy="18" r="3" />
+							<path d="M20 4 8.12 15.88" />
+							<path d="M14.47 14.48 20 20" />
+						</svg>
 					</button>
 
 					<button
 						type="button"
+						title="删除所选片段"
+						aria-label="删除所选片段"
 						onClick={() => selectedId && removeClip(selectedId)}
 						disabled={!selectedId}
-						className="rounded border border-red-200 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40"
+						className="flex h-8 w-8 items-center justify-center rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-40"
 					>
-						删除所选片段
+						<svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+							<path d="M3 6h18" />
+							<path d="M8 6V4h8v2" />
+							<path d="M19 6l-1 14H6L5 6" />
+							<path d="M10 11v6M14 11v6" />
+						</svg>
 					</button>
 
 					<label className="cursor-pointer rounded border border-[#d6d6df] px-3 py-1.5 text-xs text-stone-600 hover:bg-stone-50">
@@ -908,118 +931,6 @@ export default function TimelineEditor() {
 					</label>
 				</div>
 
-				{selected && (
-					<div className="mt-4 rounded-lg border border-[#ececf2] p-3">
-						<p className="text-xs font-medium text-stone-700">选中片段：{selected.name}</p>
-						<div className="mt-2 grid grid-cols-2 gap-3 text-xs text-stone-600 sm:grid-cols-4">
-							<label>
-								起点
-								<input
-									type="number"
-									min={0}
-									step={0.1}
-									value={Number(selected.start.toFixed(2))}
-									onChange={(event) =>
-										updateClip(selected.id, (clip) => ({ ...clip, start: Math.max(0, Number(event.target.value) || 0) }))
-									}
-									className="mt-1 w-full rounded border border-[#d6d6df] px-2 py-1"
-								/>
-							</label>
-							<label>
-								入点
-								<input
-									type="number"
-									min={0}
-									step={0.1}
-									value={Number(selected.inPoint.toFixed(2))}
-									onChange={(event) =>
-										updateClip(selected.id, (clip) => {
-											const inPoint = clamp(Number(event.target.value) || 0, 0, clip.sourceDuration - 0.2);
-											return { ...clip, inPoint, duration: Math.min(clip.duration, clip.sourceDuration - inPoint) };
-										})
-									}
-									className="mt-1 w-full rounded border border-[#d6d6df] px-2 py-1"
-								/>
-							</label>
-							<label>
-								时长
-								<input
-									type="number"
-									min={0.2}
-									step={0.1}
-									value={Number(selected.duration.toFixed(2))}
-									onChange={(event) =>
-										updateClip(selected.id, (clip) => ({
-											...clip,
-											duration: clamp(Number(event.target.value) || 0.2, 0.2, clip.sourceDuration - clip.inPoint)
-										}))
-									}
-									className="mt-1 w-full rounded border border-[#d6d6df] px-2 py-1"
-								/>
-							</label>
-						</div>
-
-						<div className="mt-3 text-xs text-stone-600">
-							<p className="mb-1">静音区间（源视频时间，秒）</p>
-							<div className="flex items-end gap-2">
-								<input
-									value={muteIn}
-									onChange={(event) => setMuteIn(event.target.value)}
-									placeholder="开始 0"
-									className="w-24 rounded border border-[#d6d6df] px-2 py-1"
-								/>
-								<input
-									value={muteOut}
-									onChange={(event) => setMuteOut(event.target.value)}
-									placeholder="结束 5"
-									className="w-24 rounded border border-[#d6d6df] px-2 py-1"
-								/>
-								<button type="button" onClick={addMute} className="rounded border border-blue-200 px-2 py-1 text-blue-600">
-									添加
-								</button>
-							</div>
-							{selected.mutes.length > 0 && (
-								<ul className="mt-2 space-y-1">
-									{selected.mutes.map((mute, index) => (
-										<li key={`${mute.start}-${mute.end}-${index}`} className="flex items-center gap-2">
-											<span>
-												{formatTime(mute.start)} - {formatTime(mute.end)}
-											</span>
-											<button
-												type="button"
-												onClick={() =>
-													updateClip(selected.id, (clip) => ({
-														...clip,
-														mutes: clip.mutes.filter((_, i) => i !== index)
-													}))
-												}
-												className="text-red-500"
-											>
-												删除
-											</button>
-										</li>
-									))}
-								</ul>
-							)}
-						</div>
-					</div>
-				)}
-
-				{clips.length > 0 && (
-					<ul className="mt-3 divide-y divide-[#ececf2] rounded-lg border border-[#ececf2] text-sm">
-						{clips.map((clip) => (
-							<li key={clip.id} className="flex items-center gap-2 px-3 py-2">
-								<span className="min-w-0 flex-1 truncate">{clip.name}</span>
-								<span className="text-xs text-stone-400">
-									起点 {formatTime(clip.start)} · 时长 {formatTime(clip.duration)}
-								</span>
-								<button type="button" onClick={() => setSelectedId(clip.id)} className="text-xs text-blue-600">
-									选中
-								</button>
-							</li>
-						))}
-					</ul>
-				)}
 
 				{error && <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
 			</div>
